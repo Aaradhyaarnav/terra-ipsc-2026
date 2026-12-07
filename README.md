@@ -10,13 +10,13 @@ Terra does it by hugging the right hand wall, the same trick you'd use to get ou
 
 | Part | What it does |
 |---|---|
-| ESP32 Dev Module (30 pin, on an expansion board) | the brain |
+| ESP32 Dev Module (ESP32-WROOM-32, 38 pin, on a screw-terminal expansion board) | the brain |
 | 5 x VL53L0X laser distance sensors | front, front left, front right, and two on the right side |
-| TCA9548A I2C mux (0x70) | all VL53L0Xs share the same address, so each one gets its own channel |
-| MPU6050 | gyro, used for measuring turns and keeping the heading straight |
+| HW-617 (PCA9548A) I2C mux (0x70) | all VL53L0Xs share the same address, so each one gets its own channel |
+| MPU6050 (on its own I2C bus) | gyro, used for measuring turns and keeping the heading straight |
 | 2 x N20 gear motors with encoders | only the right encoder is used for distance |
 | DFRobot DRI0044 (TB6612) motor driver | drives both motors |
-| 2S 2200 mAh LiPo + 5 V UBEC | battery, and clean 5 V for the ESP32 |
+| 2S Li-ion pack, 7.4 V 2200 mAh + 5 V UBEC | battery, and clean 5 V for the ESP32 |
 | One push button + the onboard LED | START / STOP and a ready light |
 
 The chassis plates and the sensor holders were 3D printed on a Bambu Lab A1 mini.
@@ -28,7 +28,8 @@ The chassis plates and the sensor holders were 3D printed on a Bambu Lab A1 mini
 | Left motor DIR / PWM | 26 / 25 |
 | Right motor DIR / PWM | 32 / 33 |
 | Right encoder A / B | 16 / 17 |
-| I2C SDA / SCL | 21 / 22 |
+| I2C for the lasers + mux, SDA / SCL | 21 / 22 |
+| I2C for the MPU6050 only (Wire1), SDA / SCL | 23 / 27 |
 | START button (to GND) | 15 |
 | LED | 2 |
 
@@ -42,6 +43,7 @@ Every loop (about 30 ms) it reads the lasers and the gyro and picks one of a few
 - **T - turn left.** Something is in front (under 170 mm), or the front right corner is about to touch a wall. It spins left on the spot and only stops once the front is clear and the gyro says it has turned enough, or it's already parallel to the new wall.
 - **P - passing a wall end.** The front sensor on the right side (R1) lost the wall but the back one (R2) still sees it. Keep going straight for a moment.
 - **C - corner.** No wall on the right at all, so it curves right to go around the corner.
+- **S - seek.** At the start, if there is no wall on the right yet, drive straight until a wall shows up on the right or in front.
 - **K - kick.** Our right motor sometimes stalls. If it's being driven but the encoder isn't moving for half a second, it gets a short burst of full power.
 
 Speed goes down smoothly as the front wall gets closer, so it's quick on straights and doesn't slam into corners.
@@ -57,10 +59,10 @@ Speed goes down smoothly as the front wall gets closer, so it's quick on straigh
 
 ## How to start it
 
-1. Install the Arduino ESP32 core and the **VL53L0X** library by Pololu.
+1. Install the Arduino ESP32 core (esp32 by Espressif, 3.3.x) and the **VL53L0X** library by Pololu.
 2. Open `terra/terra.ino`, pick **ESP32 Dev Module**, upload.
-3. Put the robot down and wait. The LED goes off while it starts up and comes **on** when it's ready.
-4. Press START. Keep it still for a second or two, the gyro calibrates first.
+3. Put the robot on the start X, facing along the wall that is on its **right**, and switch on. The LED is off while it starts up and comes **on** when it's ready.
+4. Press START once. The LED blinks fast to show the press was taken. Keep it still for a second, the gyro calibrates first. (A press made while it is still booting is remembered, so it is never lost.)
 5. It stops on its own when it gets home, or press START again to stop it.
 
 ### Getting the logs and the map
@@ -71,7 +73,7 @@ Most of the tuning numbers at the top of `terra.ino` came from reading these log
 
 ## Things that went wrong (and what we changed)
 
-This is version 18. Most of those versions were us chasing problems we only found by actually running the robot:
+This is version 25. Most of those versions were us chasing problems we only found by actually running the robot:
 
 - **The ESP32 kept resetting mid run.** First we blamed the encoder interrupts, so we moved encoder counting to the ESP32's hardware pulse counter (PCNT), which needs no interrupts at all. The resets got rarer but didn't stop.
 - **Then we found the real cause.** We made the code leave a "breadcrumb" in RTC memory before every step of the loop. After every crash, the last breadcrumb was a gyro read. Eight crashes out of eight. A low battery made the I2C bus noisy and the read would crash. So now the gyro is read less often, the I2C bus restarts itself if the lasers stop answering, and while waiting for START there's almost no I2C traffic at all.
@@ -79,6 +81,11 @@ This is version 18. Most of those versions were us chasing problems we only foun
 - **START sometimes did nothing.** That turned out to be the robot rebooting at the moment the button was pressed. Fixed with the quieter waiting mode above, and now the LED tells you when it's actually ready.
 - **Bad gyro calibration.** Sometimes the bias came out way off and the heading drifted. Now it only accepts a calibration if the robot was really still and the value is sane.
 - **Zig zag turns.** The front right sensor was triggering turns too early. Now it only counts as a bump when it's very close.
+- **The real fix for the crashes: the gyro got its own wires.** Even with a full battery the gyro read kept crashing now and then, always on the shared I2C bus with the mux and five lasers. We moved the MPU6050 to the ESP32's second I2C controller (Wire1, GPIO 23/27). The code looks for it there at power on and falls back to the shared bus if it isn't found. After the move, a 57 s test run had zero crashes.
+- **START button.** The button is now read by a hardware interrupt as well as normal polling, so a press is caught even while the robot is busy or still booting. And while it waits for START it does no I2C at all, so nothing can hang at that moment.
+- **Motor safety.** If the main loop ever freezes during a run, a separate timer stops both motors within half a second instead of letting the robot drive blind into a wall. Then the watchdog resets the board and the run continues.
+- **Front laser rescue.** If the front sensor stops answering, it gets restarted, and until it is back the front distance is estimated from the front left sensor.
+- **No wall at the start.** If there is no wall on the right when it starts, it drives straight until it finds one instead of circling.
 
 ## Folder layout
 
