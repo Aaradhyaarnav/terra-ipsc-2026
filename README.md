@@ -1,0 +1,92 @@
+# Terra
+
+Terra is a small ESP32 robot we built for **Terra Incognita**, the robotics event at IPSC IT Fest 2026 (The Doon School, Dehradun, 8 to 10 Dec).
+
+The job sounds simple: put the robot in an arena it has never seen, let it find its own way around, and come back with a map. No remote, no help once START is pressed.
+
+Terra does it by hugging the right hand wall, the same trick you'd use to get out of a hedge maze. While it drives, it keeps track of where it is and marks every wall its lasers hit on a 30 x 30 grid. When it gets back to where it started, it stops on its own and the map is ready.
+
+## What's on the robot
+
+| Part | What it does |
+|---|---|
+| ESP32 Dev Module (30 pin, on an expansion board) | the brain |
+| 5 x VL53L0X laser distance sensors | front, front left, front right, and two on the right side |
+| TCA9548A I2C mux (0x70) | all VL53L0Xs share the same address, so each one gets its own channel |
+| MPU6050 | gyro, used for measuring turns and keeping the heading straight |
+| 2 x N20 gear motors with encoders | only the right encoder is used for distance |
+| DFRobot DRI0044 (TB6612) motor driver | drives both motors |
+| 2S 2200 mAh LiPo + 5 V UBEC | battery, and clean 5 V for the ESP32 |
+| One push button + the onboard LED | START / STOP and a ready light |
+
+The chassis plates and the sensor holders were 3D printed on a Bambu Lab A1 mini.
+
+### Pins
+
+| What | ESP32 pin |
+|---|---|
+| Left motor DIR / PWM | 26 / 25 |
+| Right motor DIR / PWM | 32 / 33 |
+| Right encoder A / B | 16 / 17 |
+| I2C SDA / SCL | 21 / 22 |
+| START button (to GND) | 15 |
+| LED | 2 |
+
+Mux channels: front = 0, front left = 1, front right = 2, right front (R1) = 5, right back (R2) = 6.
+
+## How it drives
+
+Every loop (about 30 ms) it reads the lasers and the gyro and picks one of a few moves:
+
+- **W - wall follow.** Both right sensors see the wall. It tries to stay 110 mm from it and keep R1 and R2 equal so it stays parallel. That's just a P controller on distance plus one on angle.
+- **T - turn left.** Something is in front (under 170 mm), or the front right corner is about to touch a wall. It spins left on the spot and only stops once the front is clear and the gyro says it has turned enough, or it's already parallel to the new wall.
+- **P - passing a wall end.** The front sensor on the right side (R1) lost the wall but the back one (R2) still sees it. Keep going straight for a moment.
+- **C - corner.** No wall on the right at all, so it curves right to go around the corner.
+- **K - kick.** Our right motor sometimes stalls. If it's being driven but the encoder isn't moving for half a second, it gets a short burst of full power.
+
+Speed goes down smoothly as the front wall gets closer, so it's quick on straights and doesn't slam into corners.
+
+## How the map works
+
+- Position comes from the right wheel encoder (distance) and the gyro (heading). Plain dead reckoning.
+- Each laser reading is drawn as a ray: cells along the beam get marked a bit more "free", the cell where it hit gets marked a bit more "wall". One reading means nothing, but after a few passes the real walls stand out.
+- Whenever the robot is driving along a long straight wall, it uses that wall to correct the heading drift from the gyro.
+- At the end the raw scores are cleaned up into a final grid: wall, free, or unknown. Big areas it never saw (like the inside of a block) get filled in as solid.
+- The map is kept in RTC memory, so even if the ESP32 resets in the middle of a run, it picks up where it left off with the map still there.
+- After about 3 m of driving, if it's back within 25 cm of the start, it stops by itself.
+
+## Running it
+
+1. Install the Arduino ESP32 core and the **VL53L0X** library by Pololu.
+2. Open `terra/terra.ino`, pick **ESP32 Dev Module**, upload.
+3. Put the robot down and wait. The LED goes off while it starts up and comes **on** when it's ready.
+4. Press START. Keep it still for a second or two, the gyro calibrates first.
+5. It stops on its own when it gets home, or press START again to stop it.
+
+### Getting the logs and the map
+
+Every run is saved to the ESP32's flash. On Windows, run `tools/terra-link/Install_Terra_Link.bat` once. After that, plugging the robot into the laptop is enough: Terra Link quietly downloads the new runs into a `logs` folder and opens the map in the browser.
+
+Most of the tuning numbers at the top of `terra.ino` came from reading these logs after test runs.
+
+## Things that went wrong (and what we changed)
+
+This is version 18. Most of those versions were us chasing problems we only found by actually running the robot:
+
+- **The ESP32 kept resetting mid run.** First we blamed the encoder interrupts, so we moved encoder counting to the ESP32's hardware pulse counter (PCNT), which needs no interrupts at all. The resets got rarer but didn't stop.
+- **Then we found the real cause.** We made the code leave a "breadcrumb" in RTC memory before every step of the loop. After every crash, the last breadcrumb was a gyro read. Eight crashes out of eight. A low battery made the I2C bus noisy and the read would crash. So now the gyro is read less often, the I2C bus restarts itself if the lasers stop answering, and while waiting for START there's almost no I2C traffic at all.
+- **If it does crash, it doesn't lose the run.** A watchdog resets the board if the loop hangs, and because the "run is going" flag and the map live in RTC memory, it just carries on.
+- **START sometimes did nothing.** That turned out to be the robot rebooting at the moment the button was pressed. Fixed with the quieter waiting mode above, and now the LED tells you when it's actually ready.
+- **Bad gyro calibration.** Sometimes the bias came out way off and the heading drifted. Now it only accepts a calibration if the robot was really still and the value is sane.
+- **Zig zag turns.** The front right sensor was triggering turns too early. Now it only counts as a bump when it's very close.
+
+## Folder layout
+
+```
+terra/terra.ino          the robot code
+tools/terra-link/        laptop side: downloads logs and shows the map
+```
+
+## Team
+
+Built by Aaradhy and team for IPSC IT Fest 2026.
