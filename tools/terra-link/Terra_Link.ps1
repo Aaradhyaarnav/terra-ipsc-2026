@@ -1,13 +1,20 @@
-# Terra Link - runs in the background on the laptop.
-# when the robot is plugged in over USB it pulls the new run logs
-# into ..\logs and opens the map in the browser.
+# =====================================================
+# TERRA LINK - downloads robot logs automatically
+# Runs hidden in the background (started by Install_Terra_Link.bat and at every Windows login).
+# When the robot's ESP32 is plugged in by USB, it asks the robot for its new runs
+# and saves them in  Documents\Terra\logs
+# It only uses the USB port for a few seconds, then lets go (so Arduino upload still works).
+# v2 (7 Dec 19:30): reads the robot ONCE per plug-in (no re-checks every 30 s), never touches
+# the port while Arduino is uploading (esptool running), and restarts itself if this file changes.
+# =====================================================
 $ErrorActionPreference = 'Stop'
 
+# only one copy may run
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\TerraLinkV5', [ref]$createdNew)
 if (-not $createdNew) { exit }
 
-$Root   = Split-Path -Parent $PSScriptRoot
+$Root   = Split-Path -Parent $PSScriptRoot          # ...\Documents\Terra
 $LogDir = Join-Path $Root 'logs'
 $Status = Join-Path $LogDir 'link_status.txt'
 $Baud   = 460800
@@ -18,6 +25,7 @@ function Say([string]$msg) {
     try { Add-Content -Path $Status -Value $line -Encoding ASCII } catch {}
 }
 
+# USB serial ports only (skips Bluetooth COM ports, which can hang)
 function Get-UsbPorts {
     $list = @()
     try {
@@ -31,6 +39,7 @@ function Get-UsbPorts {
     return ($list | Sort-Object -Unique)
 }
 
+# draw the robot's own 30x30 map (no changes to the data) and open it full screen in the browser
 function Show-Map([System.Collections.Generic.List[string]]$lines) {
     $cur = $null; $sb = $null; $mapName = $null; $mapB64 = $null
     foreach ($l in $lines) {
@@ -39,6 +48,7 @@ function Show-Map([System.Collections.Generic.List[string]]$lines) {
         elseif ($l.StartsWith('@END') -and $cur) { $mapName = $cur; $mapB64 = @(); $mapB64 = $sb.ToString(); $cur = $null }
     }
     if (-not $mapName) { return }
+    # each @B line is its own base64 block -> decode line by line
     $bytes = New-Object System.Collections.Generic.List[byte]
     $inMap = $false
     foreach ($l in $lines) {
@@ -70,6 +80,7 @@ window.onresize=draw;draw();
     Say "map of run $run opened: $file"
 }
 
+# returns 'busy' (try again later), 'nothere' (not a Terra v5), or 'ok'
 function Pull-Logs([string]$port, [int]$knockSeconds) {
     $sp = New-Object System.IO.Ports.SerialPort $port, $Baud, 'None', 8, 'One'
     $sp.DtrEnable = $false
@@ -85,6 +96,7 @@ function Pull-Logs([string]$port, [int]$knockSeconds) {
     try {
         Start-Sleep -Milliseconds 300
         $sp.DiscardInBuffer()
+        # 1) knock until the robot answers @HELLO (it may be rebooting, so up to 12 s)
         $hello = $false
         $deadline = (Get-Date).AddSeconds($knockSeconds)
         $lastAsk = (Get-Date).AddSeconds(-5)
@@ -96,17 +108,18 @@ function Pull-Logs([string]$port, [int]$knockSeconds) {
             try {
                 $l = $sp.ReadLine().Trim()
                 if ($l.StartsWith('@HELLO')) { $hello = $true; $lines.Add($l) }
-            } catch {}
+            } catch {}   # timeout = nothing yet
         }
         if (-not $hello) { return 'nothere' }
 
+        # 2) read everything until @DONE (stop if nothing arrives for 6 s)
         $sp.ReadTimeout = 6000
         $done = $false
         $lastRun = 0
         while (-not $done) {
             try {
                 $l = $sp.ReadLine().Trim()
-            } catch { break }
+            } catch { break }   # 6 s silence or unplugged
             if ($l.StartsWith('@')) {
                 $lines.Add($l)
                 if ($l.StartsWith('@DONE')) {
@@ -119,13 +132,15 @@ function Pull-Logs([string]$port, [int]$knockSeconds) {
         }
 
         $files = ($lines | Where-Object { $_.StartsWith('@FILE') }).Count
-        if ($done -and $files -eq 0) { return 'nothing' }
+        if ($done -and $files -eq 0) { return 'nothing' }   # robot is fine, no new runs
 
+        # 3) save the dump
         $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
         $name = if ($done) { "dump_$stamp.txt" } else { "dump_${stamp}_INCOMPLETE.txt" }
         $file = Join-Path $LogDir $name
         [System.IO.File]::WriteAllLines($file, $lines)
 
+        # 4) tell the robot it can mark these runs as downloaded
         if ($done -and $lastRun -gt 0) {
             try { $sp.Write("A $lastRun`n"); Start-Sleep -Milliseconds 300 } catch {}
         }
@@ -139,9 +154,26 @@ function Pull-Logs([string]$port, [int]$knockSeconds) {
     return $result
 }
 
-Say 'Terra Link started, waiting for the robot on USB'
+$MyFile = $PSCommandPath
+$MyStamp = (Get-Item $MyFile).LastWriteTimeUtc
+function Uploading {
+    try { return [bool](Get-Process -Name 'esptool*' -ErrorAction SilentlyContinue) } catch { return $false }
+}
+Say 'Terra Link v2 started, waiting for the robot on USB (reads it once per plug-in)'
+# port -> @{ next = time to check again; known = $true if a Terra answered before }
 $ports_state = @{}
 while ($true) {
+    # this file was updated -> start the new version and stop this one
+    try {
+        if ((Get-Item $MyFile).LastWriteTimeUtc -ne $MyStamp) {
+            Say 'Terra Link updated - restarting'
+            $mutex.ReleaseMutex(); $mutex.Dispose()
+            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',"`"$MyFile`"")
+            exit
+        }
+    } catch {}
+    # Arduino is uploading -> keep away from the port
+    if (Uploading) { Start-Sleep -Seconds 3; continue }
     $ports = @(Get-UsbPorts)
     foreach ($k in @($ports_state.Keys)) {
         if ($ports -notcontains $k) { $ports_state.Remove($k); Say "$k unplugged" }
@@ -150,15 +182,17 @@ while ($true) {
         $st = $ports_state[$p]
         if ($st -ne $null -and (Get-Date) -lt $st.next) { continue }
         $first = ($st -eq $null)
+        # first contact: wait up to 12 s (robot may be booting). Later checks: quick 3 s knock.
         $knock = if ($first) { 12 } else { 3 }
+        if (Uploading) { break }
         $r = 'busy'
         try { $r = Pull-Logs $p $knock } catch { Say ("{0}: error {1}" -f $p, $_.Exception.Message); $r = 'nothere' }
         switch ($r) {
             'busy'    { $ports_state[$p] = @{ next = (Get-Date).AddSeconds(5);  known = ($st -ne $null -and $st.known) } }
-            'ok'      { $ports_state[$p] = @{ next = (Get-Date).AddSeconds(30); known = $true } }
-            'nothing' { $ports_state[$p] = @{ next = (Get-Date).AddSeconds(30); known = $true }
+            'ok'      { $ports_state[$p] = @{ next = (Get-Date).AddDays(1); known = $true } }       # done until unplugged
+            'nothing' { $ports_state[$p] = @{ next = (Get-Date).AddDays(1); known = $true }
                         if ($first) { Say "$p robot connected, no new runs" } }
-            default   { $ports_state[$p] = @{ next = (Get-Date).AddSeconds(60); known = ($st -ne $null -and $st.known) }
+            default   { $ports_state[$p] = @{ next = (Get-Date).AddSeconds(120); known = ($st -ne $null -and $st.known) }
                         if ($first) { Say "$p plugged in, no Terra v5 answered yet (old code, or robot running) - will keep checking" } }
         }
     }
