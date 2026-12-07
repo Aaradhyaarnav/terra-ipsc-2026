@@ -6,7 +6,7 @@ The job sounds simple: put the robot in an arena it has never seen, let it find 
 
 Terra does it by hugging the right hand wall, the same trick you'd use to get out of a hedge maze. While it drives, it keeps track of where it is and marks every wall its lasers hit on a 30 x 30 grid. When it gets back to where it started, it stops on its own and the map is ready.
 
-## What's on the robot
+## Sensors and parts
 
 | Part | What it does |
 |---|---|
@@ -46,7 +46,7 @@ Every loop (about 30 ms) it reads the lasers and the gyro and picks one of a few
 
 Speed goes down smoothly as the front wall gets closer, so it's quick on straights and doesn't slam into corners.
 
-## How the map works
+## SLAM method (how the map is built)
 
 - Position comes from the right wheel encoder (distance) and the gyro (heading). Plain dead reckoning.
 - Each laser reading is drawn as a ray: cells along the beam get marked a bit more "free", the cell where it hit gets marked a bit more "wall". One reading means nothing, but after a few passes the real walls stand out.
@@ -55,7 +55,7 @@ Speed goes down smoothly as the front wall gets closer, so it's quick on straigh
 - The map is kept in RTC memory, so even if the ESP32 resets in the middle of a run, it picks up where it left off with the map still there.
 - After about 3 m of driving, if it's back within 25 cm of the start, it stops by itself.
 
-## Running it
+## How to start it
 
 1. Install the Arduino ESP32 core and the **VL53L0X** library by Pololu.
 2. Open `terra/terra.ino`, pick **ESP32 Dev Module**, upload.
