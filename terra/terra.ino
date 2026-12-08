@@ -1,5 +1,6 @@
 // =====================================================
-// TERRA v27 - ARENA DAY version (8 Dec 10:30). Same driving as v26 (tested), plus:
+// TERRA v27b - ARENA DAY version (8 Dec 10:30, auto-stop removed 10:28). Same driving as v26 (tested), plus:
+//   0. NO auto-stop at home: the robot keeps driving until you press START (= STOP).
 //   1. EVERY tuning value can be changed WITHOUT re-uploading:
 //      Serial Monitor (460800, "Newline"), robot waiting (LED on):
 //        t                -> list all values
@@ -213,7 +214,7 @@ float ARC         = 0.30;  // right wheel share when curving RIGHT
 int   RAMP        = 35;    // max PWM change per loop (~32 ms) -> 0 to 150 in ~0.15 s
 
 // --- map + home ---
-bool  AUTO_HOME     = true;   // stop by itself when back at the start after a lap
+bool  AUTO_HOME     = false;  // auto-stop at home is OFF (team presses STOP at the X). Not changeable live.
 float HOME_MIN_TRAVEL = 7000; // mm driven before it may stop at home. Real arena lap ~10 m.
                               //   7000 = stop after 1 lap. 18000 = 2 laps (better map, more time).
                               //   Small test arena: 3000.
@@ -884,7 +885,7 @@ void startLog(bool resumed) {
   logging = true;
   if (resumed) logFile.printf("# RESUMED after reset: %s  map=%s run%d  pose=%.0f,%.0f,%.0f\n",
                               reasonName(bootReason), mapValid(M.mapRun) ? "KEPT" : "LOST", (int)M.mapRun, M.x, M.y, M.h);
-  logFile.printf("# run %d v27 FR_STOP=%d PAR=%.0f/%d FL=%s FR=%s mpu=%s bootBias=%.1f bias=%.1f BASE=%d SLOW=%d SLOW_START=%d TARGET=%d KP=%.2f KA=%.2f R2_OFFSET=%d FRONT_STOP=%d FRONT_CLEAR=%d NO_WALL=%d TURN=%d ARC=%.2f RAMP=%d\n",
+  logFile.printf("# run %d v27b FR_STOP=%d PAR=%.0f/%d FL=%s FR=%s mpu=%s bootBias=%.1f bias=%.1f BASE=%d SLOW=%d SLOW_START=%d TARGET=%d KP=%.2f KA=%.2f R2_OFFSET=%d FRONT_STOP=%d FRONT_CLEAR=%d NO_WALL=%d TURN=%d ARC=%.2f RAMP=%d\n",
                  runNumber, FR_STOP, PAR_MIN_DEG, PAR_TOL, okFL ? "OK" : "OFF", okFR ? "OK" : "OFF", mpuOk ? "OK" : "NO", bootBias, gBias, BASE, SLOW, SLOW_START, TARGET, KP, KA, R2_OFFSET, FRONT_STOP, FRONT_CLEAR, NO_WALL, TURN, ARC, RAMP);
   logFile.printf("# map: HIT=%d MISS=%d WALL_AT=%d FREE_AT=%d DESPECKLE=%d RANGE=%d RANGE_FL=%d FL_MIN=%d UNSEEN_FILL=%d HOME_MIN=%.0f HOME_R=%.0f TURN_DEG=%.0f\n",
                  MAP_HIT, MAP_MISS, MAP_WALL_AT, MAP_FREE_AT, MAP_DESPECKLE, MAP_RANGE, MAP_RANGE_FL, FL_MIN, UNSEEN_FILL, HOME_MIN_TRAVEL, HOME_RADIUS, TURN_DEG);
@@ -972,7 +973,7 @@ void sendFile(const String &path) {
 void exportRuns() {
   int last = nextRunNumber() - 1;
   int from = readExported() + 1;
-  Serial.printf("\n@HELLO TERRA fw=v27 runs_last=%d from=%d\n", last, from);
+  Serial.printf("\n@HELLO TERRA fw=v27b runs_last=%d from=%d\n", last, from);
   for (int n = from; n <= last; n++) {
     String path = "/run" + String(n) + ".csv";
     if (LittleFS.exists(path)) sendFile(path);
@@ -1006,21 +1007,21 @@ const int NTI = sizeof(TI) / sizeof(TI[0]), NTF = sizeof(TF) / sizeof(TF[0]);
 bool setTune(const char* name, float val) {
   for (int i = 0; i < NTI; i++) if (!strcasecmp(name, TI[i].n)) { *TI[i].v = (int)lroundf(val); return true; }
   for (int i = 0; i < NTF; i++) if (!strcasecmp(name, TF[i].n)) { *TF[i].v = val; return true; }
-  if (!strcasecmp(name, "AUTO_HOME")) { AUTO_HOME = val != 0; return true; }
+
   return false;
 }
 void listTune() {
   Serial.println("---- tuning (change: set NAME VALUE) ----");
   for (int i = 0; i < NTI; i++) Serial.printf("%-16s %d\n", TI[i].n, *TI[i].v);
   for (int i = 0; i < NTF; i++) Serial.printf("%-16s %.4g\n", TF[i].n, *TF[i].v);
-  Serial.printf("%-16s %d\n", "AUTO_HOME", AUTO_HOME ? 1 : 0);
+  Serial.println("AUTO_HOME        0 (off, fixed in code - press START to stop)");
 }
 void saveTune() {                                   // only the changed lines are kept in /tune.txt
   File f = LittleFS.open("/tune.txt", "w");
   if (!f) return;
   for (int i = 0; i < NTI; i++) f.printf("%s %d\n", TI[i].n, *TI[i].v);
   for (int i = 0; i < NTF; i++) f.printf("%s %.6g\n", TF[i].n, *TF[i].v);
-  f.printf("AUTO_HOME %d\n", AUTO_HOME ? 1 : 0);
+
   f.close();
 }
 void loadTune() {
