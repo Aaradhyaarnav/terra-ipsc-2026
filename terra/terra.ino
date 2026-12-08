@@ -1,4 +1,24 @@
 // =====================================================
+// TERRA v27 - ARENA DAY version (8 Dec 10:30). Same driving as v26 (tested), plus:
+//   1. EVERY tuning value can be changed WITHOUT re-uploading:
+//      Serial Monitor (460800, "Newline"), robot waiting (LED on):
+//        t                -> list all values
+//        set NAME VALUE   -> change one, e.g.  set BASE 140   (saved, survives power-off)
+//        reset            -> back to the values written in this file
+//   2. Map: defaults set for the REAL 3x3 m arena (auto-home only after 7 m = one full lap),
+//      single stray wall cells in the corridor are removed (fewer false walls),
+//      and the map can be built from 2 laps (set HOME_MIN_TRAVEL 18000).
+// ---- v26 notes ----
+// TERRA v26 - v25 + button interrupt removed (7 Dec 22:45)
+//   - Since the gyro moved to its own wires: 0 gyro crashes. 
+//   - But 12 watchdog resets WHILE WAITING for START (lastStep=button / waitSerial), which is what
+//     makes START unreliable. They started with v20's button INTERRUPT: a noisy/long button wire
+//     can fire the interrupt thousands of times a second and starve the program. Removed.
+//     The button is polled every 5 ms while waiting (any real press is longer than that), and
+//     also checked several times while booting, so an early press is still remembered.
+//   - Runs 97, 116: log just ends while driving normally, next boot = "power was cut" ->
+//     battery / XT60 / switch, not code.
+// ---- v25 notes ----
 // TERRA v25 - v24 + fewer gyro reads (7 Dec 19:40)
 //   - Runs 93-96: 2 more CRASHES inside gyro reads (lastStep=gyro3), MPU still on the shared bus.
 //     Each crash = robot stops, restarts ~2.5 s later and continues ("stops in the middle").
@@ -163,15 +183,18 @@ const int LED = 2;
 bool FLIP_L = true;
 bool FLIP_R = true;
 
-// ---------- TUNING ----------
-int   BASE        = 150;   // speed on straights
+// =====================================================================
+// TUNING  (all of these can also be changed live: "set NAME VALUE" in the Serial Monitor)
+// =====================================================================
+// --- driving ---
+int   BASE        = 150;   // speed on straights. Lower (130) = smoother + better map, higher = faster
 int   SLOW        = 110;   // speed near the front wall, at wall ends and corners
 int   SLOW_START  = 450;   // mm: start slowing down when the front wall is closer than this
-int   TARGET      = 110;   // mm from RIGHT wall
+int   TARGET      = 110;   // mm from RIGHT wall. Touching walls? raise to 130
 float KP          = 0.8;   // pull to TARGET distance
 float KA          = 1.5;   // keep parallel (R1 - R2)
 int   R2_OFFSET   = 30;    // R2 reads ~30 mm less than R1 when parallel
-int   FRONT_STOP  = 170;   // mm: wall ahead -> spin LEFT
+int   FRONT_STOP  = 170;   // mm: wall ahead -> spin LEFT. Hits front walls? raise to 200
 int   FRONT_CLEAR = 300;   // mm: keep spinning until front is clearer than this
 int   FR_STOP     = 50;    // mm: front-right corner touching a wall -> turn left too (normal FR is ~100-150)
 int   FR_CLEAR    = 80;    // mm: a turn can only end when FR is at least this
@@ -184,28 +207,34 @@ unsigned long MAX_TURN_MS = 2500;
 int   NO_WALL     = 300;   // mm: more = no wall on right
 int   TURN        = 120;   // spin speed
 int   TURN_SLOW   = 95;    // spin speed for the last part of a turn (less overshoot)
-float TURN_DEG    = 75;    // a turn may finish only after this many degrees (gyro)
+float TURN_DEG    = 75;    // a turn may finish only after this many degrees (gyro). Under-turns? raise to 80
 float TURN_MAX_DEG = 200;  // safety
 float ARC         = 0.30;  // right wheel share when curving RIGHT
 int   RAMP        = 35;    // max PWM change per loop (~32 ms) -> 0 to 150 in ~0.15 s
 
-// ---------- MAP TUNING ----------
+// --- map + home ---
 bool  AUTO_HOME     = true;   // stop by itself when back at the start after a lap
-float HOME_MIN_TRAVEL = 3000; // mm driven before it may stop at home (3 m: works in a small test arena too)
-float HOME_RADIUS   = 250;    // mm from the start point
+float HOME_MIN_TRAVEL = 7000; // mm driven before it may stop at home. Real arena lap ~10 m.
+                              //   7000 = stop after 1 lap. 18000 = 2 laps (better map, more time).
+                              //   Small test arena: 3000.
+float HOME_RADIUS   = 250;    // mm from the start point that counts as "home". Misses home? 350
 float MM_PER_TICK   = 0.0992; // right encoder (measured 5 Dec)
 float TRACK_START   = 145;    // mm between wheels (fixed; only logged as measured)
 float START_X = 150, START_Y = 150, START_H = 0;   // centre of start spot, facing EAST
 const int MAP_N = 30;         // 30 x 30 cells of 100 mm
-int   MAP_HIT = 3, MAP_MISS = 1, MAP_WALL_AT = 5, MAP_FREE_AT = -2;
+int   MAP_HIT = 3;            // a laser hit adds this to the cell
+int   MAP_MISS = 1;           // a beam passing through takes this off
+int   MAP_WALL_AT = 5;        // cell is WALL at this score (2 hits). Too many false walls? 8
+int   MAP_FREE_AT = -2;       // cell is FREE at this score
+int   MAP_DESPECKLE = 1;      // 1 = remove single wall cells with no wall neighbour (noise)
 int   MAP_RANGE    = 900;     // trust laser hits closer than this (mm)
 int   MAP_RANGE_FL = 1000;    // FL looks across the corridor at the inner square
 int   FL_MIN       = 150;     // FL readings below this are fake (holder edge) -> ignored
 int   MAP_FREE_FAR = 400;     // nothing seen -> mark free only this far
 float ARENA = 3000;           // arena inside size (rulebook)
-int   UNSEEN_FILL = 20;        // never-seen area at least this many cells -> solid
+int   UNSEEN_FILL = 20;        // never-seen closed area at least this many cells -> solid (inner square = 196)
 float EDGE_SKIP = 80;          // mm: hits closer than this to the arena edge = outer wall
-float WALL_FIX_TOL = 250;     // mm: a parallel wall this close to the outer wall line IS the outer wall
+float WALL_FIX_TOL = 250;     // mm: a parallel wall this close to the outer wall line IS the outer wall (fixes position drift)
 
 // ---------- logging ----------
 const unsigned long LOG_EVERY_MS = 100;
@@ -771,11 +800,32 @@ void buildFinalMap() {
     }
 }
 
+// remove lonely wall cells (no wall in the 8 cells around) - those are laser noise; real walls
+// in this arena are at least 4 cells long (obstacles 400 mm, inner square 1400 mm)
+void despeckle() {
+  if (!MAP_DESPECKLE) return;
+  static uint8_t g[30][30];
+  memcpy(g, finalMap, sizeof(g));
+  for (int y = 0; y < MAP_N; y++)
+    for (int x = 0; x < MAP_N; x++) {
+      if (g[y][x] != 2) continue;
+      int n = 0;
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          int nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < MAP_N && ny < MAP_N && g[ny][nx] == 2) n++;
+        }
+      if (n == 0) finalMap[y][x] = 1;
+    }
+}
+
 // map file: "MAP1", N, then N*N cells (row 0 = bottom): 0 unknown, 1 free, 2 wall
 void saveMap(int run) {
   if (run <= 0) return;
   feedWdt();
   buildFinalMap();
+  despeckle();
   feedWdt();
   File f = LittleFS.open("/map" + String(run) + ".bin", "w");
   if (!f) return;
@@ -834,8 +884,10 @@ void startLog(bool resumed) {
   logging = true;
   if (resumed) logFile.printf("# RESUMED after reset: %s  map=%s run%d  pose=%.0f,%.0f,%.0f\n",
                               reasonName(bootReason), mapValid(M.mapRun) ? "KEPT" : "LOST", (int)M.mapRun, M.x, M.y, M.h);
-  logFile.printf("# run %d v25 FR_STOP=%d PAR=%.0f/%d FL=%s FR=%s mpu=%s bootBias=%.1f bias=%.1f BASE=%d SLOW=%d SLOW_START=%d TARGET=%d KP=%.2f KA=%.2f R2_OFFSET=%d FRONT_STOP=%d FRONT_CLEAR=%d NO_WALL=%d TURN=%d ARC=%.2f RAMP=%d\n",
+  logFile.printf("# run %d v27 FR_STOP=%d PAR=%.0f/%d FL=%s FR=%s mpu=%s bootBias=%.1f bias=%.1f BASE=%d SLOW=%d SLOW_START=%d TARGET=%d KP=%.2f KA=%.2f R2_OFFSET=%d FRONT_STOP=%d FRONT_CLEAR=%d NO_WALL=%d TURN=%d ARC=%.2f RAMP=%d\n",
                  runNumber, FR_STOP, PAR_MIN_DEG, PAR_TOL, okFL ? "OK" : "OFF", okFR ? "OK" : "OFF", mpuOk ? "OK" : "NO", bootBias, gBias, BASE, SLOW, SLOW_START, TARGET, KP, KA, R2_OFFSET, FRONT_STOP, FRONT_CLEAR, NO_WALL, TURN, ARC, RAMP);
+  logFile.printf("# map: HIT=%d MISS=%d WALL_AT=%d FREE_AT=%d DESPECKLE=%d RANGE=%d RANGE_FL=%d FL_MIN=%d UNSEEN_FILL=%d HOME_MIN=%.0f HOME_R=%.0f TURN_DEG=%.0f\n",
+                 MAP_HIT, MAP_MISS, MAP_WALL_AT, MAP_FREE_AT, MAP_DESPECKLE, MAP_RANGE, MAP_RANGE_FL, FL_MIN, UNSEEN_FILL, HOME_MIN_TRAVEL, HOME_RADIUS, TURN_DEG);
   logFile.println("ms,Fraw,F,R1,R2,FL,FR,mode,left,right,toF,toR1,toR2,loopMs,gyroRate,turnAngle,x,y,h,enc,trackMeas");
   logFile.flush();
   lastSpace = millis();
@@ -920,7 +972,7 @@ void sendFile(const String &path) {
 void exportRuns() {
   int last = nextRunNumber() - 1;
   int from = readExported() + 1;
-  Serial.printf("\n@HELLO TERRA fw=v25 runs_last=%d from=%d\n", last, from);
+  Serial.printf("\n@HELLO TERRA fw=v27 runs_last=%d from=%d\n", last, from);
   for (int n = from; n <= last; n++) {
     String path = "/run" + String(n) + ".csv";
     if (LittleFS.exists(path)) sendFile(path);
@@ -933,11 +985,69 @@ void exportRuns() {
 
 bool sensorPrintReq = false;
 bool motorTestReq = false;
-char cmd[24];
+char cmd[48];
 int cmdLen = 0;
+
+// ---------- live tuning: "t", "set NAME VALUE", "reset" ----------
+struct TuneI { const char* n; int* v; };
+struct TuneF { const char* n; float* v; };
+TuneI TI[] = { {"BASE",&BASE},{"SLOW",&SLOW},{"SLOW_START",&SLOW_START},{"TARGET",&TARGET},{"R2_OFFSET",&R2_OFFSET},
+  {"FRONT_STOP",&FRONT_STOP},{"FRONT_CLEAR",&FRONT_CLEAR},{"FR_STOP",&FR_STOP},{"FR_CLEAR",&FR_CLEAR},{"PAR_TOL",&PAR_TOL},
+  {"NO_WALL",&NO_WALL},{"TURN",&TURN},{"TURN_SLOW",&TURN_SLOW},{"RAMP",&RAMP},
+  {"MAP_HIT",&MAP_HIT},{"MAP_MISS",&MAP_MISS},{"MAP_WALL_AT",&MAP_WALL_AT},{"MAP_FREE_AT",&MAP_FREE_AT},
+  {"MAP_DESPECKLE",&MAP_DESPECKLE},{"MAP_RANGE",&MAP_RANGE},{"MAP_RANGE_FL",&MAP_RANGE_FL},{"FL_MIN",&FL_MIN},
+  {"MAP_FREE_FAR",&MAP_FREE_FAR},{"UNSEEN_FILL",&UNSEEN_FILL} };
+TuneF TF[] = { {"KP",&KP},{"KA",&KA},{"PAR_MIN_DEG",&PAR_MIN_DEG},{"TURN_DEG",&TURN_DEG},{"ARC",&ARC},
+  {"HOME_MIN_TRAVEL",&HOME_MIN_TRAVEL},{"HOME_RADIUS",&HOME_RADIUS},{"MM_PER_TICK",&MM_PER_TICK},
+  {"TRACK_START",&TRACK_START},{"START_X",&START_X},{"START_Y",&START_Y},{"START_H",&START_H},
+  {"ARENA",&ARENA},{"EDGE_SKIP",&EDGE_SKIP},{"WALL_FIX_TOL",&WALL_FIX_TOL} };
+const int NTI = sizeof(TI) / sizeof(TI[0]), NTF = sizeof(TF) / sizeof(TF[0]);
+
+bool setTune(const char* name, float val) {
+  for (int i = 0; i < NTI; i++) if (!strcasecmp(name, TI[i].n)) { *TI[i].v = (int)lroundf(val); return true; }
+  for (int i = 0; i < NTF; i++) if (!strcasecmp(name, TF[i].n)) { *TF[i].v = val; return true; }
+  if (!strcasecmp(name, "AUTO_HOME")) { AUTO_HOME = val != 0; return true; }
+  return false;
+}
+void listTune() {
+  Serial.println("---- tuning (change: set NAME VALUE) ----");
+  for (int i = 0; i < NTI; i++) Serial.printf("%-16s %d\n", TI[i].n, *TI[i].v);
+  for (int i = 0; i < NTF; i++) Serial.printf("%-16s %.4g\n", TF[i].n, *TF[i].v);
+  Serial.printf("%-16s %d\n", "AUTO_HOME", AUTO_HOME ? 1 : 0);
+}
+void saveTune() {                                   // only the changed lines are kept in /tune.txt
+  File f = LittleFS.open("/tune.txt", "w");
+  if (!f) return;
+  for (int i = 0; i < NTI; i++) f.printf("%s %d\n", TI[i].n, *TI[i].v);
+  for (int i = 0; i < NTF; i++) f.printf("%s %.6g\n", TF[i].n, *TF[i].v);
+  f.printf("AUTO_HOME %d\n", AUTO_HOME ? 1 : 0);
+  f.close();
+}
+void loadTune() {
+  File f = LittleFS.open("/tune.txt", "r");
+  if (!f) return;
+  int n = 0;
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    int sp = line.indexOf(' ');
+    if (sp > 0 && setTune(line.substring(0, sp).c_str(), line.substring(sp + 1).toFloat())) n++;
+  }
+  f.close();
+  Serial.printf("Loaded %d tuning values from /tune.txt (type t to see them)\n", n);
+}
 
 void runCmd() {
   cmd[cmdLen] = 0;
+  if (!strcmp(cmd, "t")) { listTune(); cmdLen = 0; return; }
+  if (!strcmp(cmd, "reset")) { LittleFS.remove("/tune.txt"); Serial.println("Tuning file deleted - press RST to use the values in the code."); cmdLen = 0; return; }
+  if (!strncmp(cmd, "set ", 4)) {
+    char name[24] = {0}; float val = 0;
+    if (sscanf(cmd + 4, "%23s %f", name, &val) == 2 && setTune(name, val)) {
+      saveTune();
+      Serial.printf("OK %s = %g (saved)\n", name, val);
+    } else Serial.println("?? use: set NAME VALUE   (type t for names)");
+    cmdLen = 0; return;
+  }
   if (cmd[0] == 'X') exportRuns();
   else if (cmd[0] == 's' && cmd[1] == 0) sensorPrintReq = true;
   else if (cmd[0] == 'm' && cmd[1] == 0) motorTestReq = true;
@@ -1029,6 +1139,7 @@ void endRun(const char* why) {
 volatile bool btnFlag = false;
 volatile unsigned long btnEdgeMs = 0;
 volatile int btnCount = 0;
+void bootPoll() { if (digitalRead(START_BTN) == LOW) { btnFlag = true; btnCount++; } }   // press while booting
 void IRAM_ATTR btnIsr() {
   unsigned long t = millis();
   if (t - btnEdgeMs > 50) { btnFlag = true; btnCount++; }   // ignore contact bounce
@@ -1045,6 +1156,7 @@ void checkButton() {
     if (b == LOW) press = true;                      // only if it is really held down (not release bounce)
   }
   lastBtn = b;
+  if (press) btnCount++;
   if (press && millis() - lastPress > 700) {         // 0.7 s lock: release bounce can't toggle back
     lastPress = millis();
     if (!running) {
@@ -1068,7 +1180,7 @@ void setup() {
   pinMode(DIR1, OUTPUT); pinMode(DIR2, OUTPUT);
   pinMode(PWM1, OUTPUT); pinMode(PWM2, OUTPUT);
   pinMode(START_BTN, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(START_BTN), btnIsr, FALLING);
+  // (no interrupt on the button any more - polled instead, see checkButton / bootPoll)
   pinMode(LED, OUTPUT);
   digitalWrite(LED, LOW);                            // LED OFF while starting up
   stopMotors();
@@ -1079,7 +1191,10 @@ void setup() {
   Serial.begin(460800);
   delay(300);
 
+  bootPoll();
   bool fsOk = LittleFS.begin(true);
+  bootPoll();
+  if (fsOk) loadTune();
   Serial.println(fsOk ? "LittleFS OK" : "LittleFS FAILED - logs off");
 
   bool rtcRun = (rtcActive & 0xFFFFF000u) == ACTIVE_MAGIC;
@@ -1113,9 +1228,12 @@ void setup() {
     for (int i = 0; i < 10; i++) { handleSerial(); digitalWrite(LED, !digitalRead(LED)); delay(100); }
     if (attempts == 3) Wire.begin(21, 22);        // also restart the I2C bus once
   }
+  bootPoll();
   okFL = initSensor(sFL, CH_FL);      // optional (map only) - never blocks
   okFR = initSensor(sFR, CH_FR);
+  bootPoll();
   initGyro();
+  bootPoll();
 
   bootLog(String("# boot ms=") + millis() + " reason=" + reasonName(bootReason) +
           " sensorTries=" + attempts + " mpu=" + (mpuOk ? "OK" : "NO") + " mpuBus=" + (mpuOwnBus ? "OWN(23/27)" : "main(21/22)") + " bootBias=" + String((int)bootBias) + " enc=" + (encReady ? "OK" : "FAIL") + " FL=" + (okFL ? "OK" : "OFF") + " FR=" + (okFR ? "OK" : "OFF") +
