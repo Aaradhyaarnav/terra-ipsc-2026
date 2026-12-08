@@ -65,6 +65,10 @@ Speed goes down smoothly as the front wall gets closer, so it's quick on straigh
 4. Press START once. The LED blinks fast to show the press was taken. Keep it still for a second, the gyro calibrates first. (A press made while it is still booting is remembered, so it is never lost.)
 5. It stops on its own when it gets home, or press START again to stop it.
 
+### Changing settings at the arena (no re-upload)
+
+All tuning values (speeds, wall distance, turn angle, map thresholds, when to stop at home) can be changed over USB while the robot is waiting: open the Serial Monitor at 460800 and type `t` to list them, `set NAME VALUE` to change one (it is saved on the robot), or `reset` to go back to the values in the code. Each run's log records the values it used.
+
 ### Getting the logs and the map
 
 Every run is saved to the ESP32's flash. On Windows, run `tools/terra-link/Install_Terra_Link.bat` once. After that, plugging the robot into the laptop is enough: Terra Link quietly downloads the new runs into a `logs` folder and opens the map in the browser.
@@ -73,7 +77,7 @@ Most of the tuning numbers at the top of `terra.ino` came from reading these log
 
 ## Things that went wrong (and what we changed)
 
-This is version 25. Most of those versions were us chasing problems we only found by actually running the robot:
+This is version 27. Most of those versions were us chasing problems we only found by actually running the robot:
 
 - **The ESP32 kept resetting mid run.** First we blamed the encoder interrupts, so we moved encoder counting to the ESP32's hardware pulse counter (PCNT), which needs no interrupts at all. The resets got rarer but didn't stop.
 - **Then we found the real cause.** We made the code leave a "breadcrumb" in RTC memory before every step of the loop. After every crash, the last breadcrumb was a gyro read. Eight crashes out of eight. A low battery made the I2C bus noisy and the read would crash. So now the gyro is read less often, the I2C bus restarts itself if the lasers stop answering, and while waiting for START there's almost no I2C traffic at all.
